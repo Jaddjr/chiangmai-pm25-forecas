@@ -93,7 +93,8 @@ def fetch(url, params, start, end, tries=5):
         time.sleep(0.5)
     out = pd.concat([f for f in frames if len(f)], ignore_index=True)
     out["time"] = pd.to_datetime(out["time"])
-    return out.set_index("time")
+    out = out.set_index("time")
+    return out.apply(pd.to_numeric, errors="coerce")   # คอลัมน์ที่เป็น null ล้วนจะไม่กลายเป็น object
 
 
 def hourly_to_daily_wx(h):
@@ -134,7 +135,8 @@ def load_live():
     aq = get_json(AQ_URL, dict(base, hourly="pm2_5"))
     wx = get_json(FC_URL, dict(base, hourly=FC_VARS))
     to_df = lambda j: (pd.DataFrame(j["hourly"])
-                       .assign(time=lambda x: pd.to_datetime(x["time"])).set_index("time"))
+                       .assign(time=lambda x: pd.to_datetime(x["time"])).set_index("time")
+                       .apply(pd.to_numeric, errors="coerce"))
     return to_df(aq), to_df(wx)
 
 
