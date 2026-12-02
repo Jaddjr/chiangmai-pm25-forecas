@@ -4,6 +4,8 @@
 - เทรนโมเดล Gradient Boosting ตอนเปิดแอป (แคช 6 ชั่วโมง)
 - ค่า PM2.5 เป็นข้อมูลจากแบบจำลอง CAMS ไม่ใช่ค่าวัดจากสถานีจริง
 """
+import time
+
 import numpy as np
 import pandas as pd
 import requests
@@ -56,6 +58,26 @@ def aqi_level(v):
 
 
 # ----------------------------------------------------------------- ดึงข้อมูล
+HEADERS = {"User-Agent": "chiangmai-pm25-forecast/1.0 (student project)"}
+
+
+def get_json(url, params, tries=5):
+    """เรียก API พร้อมลองใหม่เมื่อพลาด (หน่วงเวลาเพิ่มเป็น 1, 2, 4, 8 วินาที)"""
+    last = ""
+    for i in range(tries):
+        r = None
+        try:
+            r = requests.get(url, params=params, headers=HEADERS, timeout=90)
+            if r.status_code == 200:
+                return r.json()
+            last = f"HTTP {r.status_code}: {r.text[:200]}"
+        except Exception as ex:   # timeout, ผลตอบกลับไม่ใช่ JSON ฯลฯ
+            body = r.text[:200] if r is not None else ""
+            last = f"{type(ex).__name__}: {ex} | {body}"
+        time.sleep(2 ** i)
+    raise RuntimeError(f"ดึงข้อมูลจาก {url} ไม่สำเร็จ ({last})")
+
+
 def fetch(url, params, start, end):
     frames = []
     s = pd.Timestamp(start)
@@ -63,10 +85,12 @@ def fetch(url, params, start, end):
     while s <= e_all:
         e = min(s + pd.DateOffset(years=1) - pd.Timedelta(days=1), e_all)
         p = dict(params, start_date=s.date().isoformat(), end_date=e.date().isoformat())
-        r = requests.get(url, params=p, timeout=90)
-        r.raise_for_status()
-        frames.append(pd.DataFrame(r.json()["hourly"]))
+        j = get_json(url, p)
+        if "hourly" not in j:
+            raise RuntimeError(f"API ไม่ส่งข้อมูลกลับมา: {str(j)[:200]}")
+        frames.append(pd.DataFrame(j["hourly"]))
         s = e + pd.Timedelta(days=1)
+        time.sleep(0.5)
     out = pd.concat([f for f in frames if len(f)], ignore_index=True)
     out["time"] = pd.to_datetime(out["time"])
     return out.set_index("time")
@@ -104,8 +128,8 @@ def load_history(end_str):
 def load_live():
     base = {"latitude": LAT, "longitude": LON, "past_days": 30,
             "forecast_days": 5, "timezone": "Asia/Bangkok"}
-    aq = requests.get(AQ_URL, params=dict(base, hourly="pm2_5"), timeout=90).json()
-    wx = requests.get(FC_URL, params=dict(base, hourly=FC_VARS), timeout=90).json()
+    aq = get_json(AQ_URL, dict(base, hourly="pm2_5"))
+    wx = get_json(FC_URL, dict(base, hourly=FC_VARS))
     to_df = lambda j: (pd.DataFrame(j["hourly"])
                        .assign(time=lambda x: pd.to_datetime(x["time"])).set_index("time"))
     return to_df(aq), to_df(wx)
