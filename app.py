@@ -78,14 +78,14 @@ def get_json(url, params, tries=5):
     raise RuntimeError(f"ดึงข้อมูลจาก {url} ไม่สำเร็จ ({last})")
 
 
-def fetch(url, params, start, end):
+def fetch(url, params, start, end, tries=5):
     frames = []
     s = pd.Timestamp(start)
     e_all = pd.Timestamp(end)
     while s <= e_all:
         e = min(s + pd.DateOffset(years=1) - pd.Timedelta(days=1), e_all)
         p = dict(params, start_date=s.date().isoformat(), end_date=e.date().isoformat())
-        j = get_json(url, p)
+        j = get_json(url, p, tries=tries)
         if "hourly" not in j:
             raise RuntimeError(f"API ไม่ส่งข้อมูลกลับมา: {str(j)[:200]}")
         frames.append(pd.DataFrame(j["hourly"]))
@@ -113,11 +113,14 @@ def hourly_to_daily_wx(h):
 def load_history(end_str):
     base = {"latitude": LAT, "longitude": LON, "timezone": "Asia/Bangkok"}
     aq = fetch(AQ_URL, dict(base, hourly="pm2_5"), START, end_str)
-    wx = fetch(ARCHIVE_URL, dict(base, hourly=WX_VARS), START, end_str)
     try:
         hf = fetch(HISTFC_URL, dict(base, hourly=FC_VARS), START, end_str)
     except Exception:
         hf = fetch(HISTFC_URL, dict(base, hourly=WX_VARS), START, end_str)
+    try:
+        wx = fetch(ARCHIVE_URL, dict(base, hourly=WX_VARS), START, end_str, tries=2)
+    except Exception:
+        wx = hf   # archive ล่ม: ใช้ข้อมูลอากาศจาก historical forecast แทน
     daily = pd.concat([aq["pm2_5"].resample("D").mean().rename("pm25"),
                        hourly_to_daily_wx(wx)], axis=1)
     daily = daily.interpolate(limit=3).dropna(subset=["pm25"])
@@ -221,7 +224,7 @@ st.title("🌫️ พยากรณ์ PM2.5 เชียงใหม่")
 st.caption("ล่วงหน้า 1-3 วัน ด้วยโมเดล Machine Learning จากข้อมูลย้อนหลังและพยากรณ์อากาศ")
 
 try:
-    end_str = (now_bkk() - pd.Timedelta(days=5)).date().isoformat()
+    end_str = (now_bkk() - pd.Timedelta(days=7)).date().isoformat()
     models, fc_cols = train_models(end_str)
     row_day, now_val, preds, past, cams = forecast(models, fc_cols)
 except Exception as ex:
